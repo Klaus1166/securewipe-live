@@ -67,6 +67,9 @@ pcmanfm
 udisks2
 gvfs
 polkitd
+sudo
+dbus
+dbus-x11
 # Python + GUI-Grundlage fuer SecureWipe
 python3
 python3-tk
@@ -105,7 +108,7 @@ rm -rf "$APP/.git"
 # ------------------------------------------------------------ Systemdateien --
 INC="config/includes.chroot_after_packages"
 mkdir -p "$INC/opt/securewipe" "$INC/root/.config/openbox" \
-         "$INC/etc/systemd/system/getty@tty1.service.d"
+         "$INC/etc/systemd/system"
 
 # Startskript fuer SecureWipe
 cat > "$INC/opt/securewipe/run.sh" <<'EOF'
@@ -115,23 +118,41 @@ cd /opt/securewipe/app || exit 1
 exec /opt/securewipe/venv/bin/python securewipe.py --gui
 EOF
 
-# Automatischer Login auf tty1 (Live-Stick, kein Passwort noetig)
-cat > "$INC/etc/systemd/system/getty@tty1.service.d/autologin.conf" <<'EOF'
-[Service]
-ExecStart=
-ExecStart=-/sbin/agetty --autologin root --noclear %I $TERM
-EOF
+# X-Server direkt per systemd-Service auf tty1 starten (kein Login noetig)
+cat > "$INC/etc/systemd/system/securewipe-x.service" <<'EOF'
+[Unit]
+Description=SecureWipe X session
+After=systemd-user-sessions.service dbus.service
+Conflicts=getty@tty1.service
+After=getty@tty1.service
 
-# X-Server automatisch starten
-cat > "$INC/root/.bash_profile" <<'EOF'
-if [ -z "$DISPLAY" ] && [ "$(tty)" = "/dev/tty1" ]; then
-    exec startx -- -nolisten tcp
-fi
+[Service]
+User=root
+WorkingDirectory=/root
+Environment=HOME=/root
+Environment=XDG_RUNTIME_DIR=/run/securewipe
+RuntimeDirectory=securewipe
+RuntimeDirectoryMode=0700
+StandardInput=tty
+StandardOutput=journal
+StandardError=journal
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+ExecStart=/usr/bin/xinit /root/.xinitrc -- /usr/bin/Xorg :0 vt1 -nolisten tcp
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
 EOF
 
 # X-Sitzung: Openbox + SecureWipe; danach bleibt ein Terminal offen
 cat > "$INC/root/.xinitrc" <<'EOF'
 #!/bin/sh
+eval "$(dbus-launch --sh-syntax)"
+export DBUS_SESSION_BUS_ADDRESS
 xset s off -dpms
 xsetroot -solid '#1e1f22'
 openbox &
@@ -173,6 +194,8 @@ set -e
 python3 -m venv --system-site-packages /opt/securewipe/venv
 /opt/securewipe/venv/bin/pip install --no-cache-dir -r /opt/securewipe/app/requirements.txt
 chmod +x /opt/securewipe/run.sh /root/.xinitrc
+systemctl enable securewipe-x.service
+systemctl mask getty@tty1.service
 rm -rf /root/.cache /var/cache/apt/archives/*.deb
 EOF
 chmod +x config/hooks/live/0100-securewipe.hook.chroot
