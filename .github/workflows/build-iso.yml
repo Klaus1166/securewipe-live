@@ -1,0 +1,51 @@
+name: SecureWipe Live ISO bauen
+
+on:
+  workflow_dispatch:   # manuell per Klick: Actions -> "SecureWipe Live ISO bauen" -> Run workflow
+
+permissions:
+  contents: write      # noetig, um das fertige ISO als Release anzuhaengen
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    container:
+      image: debian:trixie
+      options: --privileged   # live-build braucht mount/chroot
+
+    steps:
+      - name: Grundwerkzeuge installieren
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates gh
+
+      - name: Repository holen
+        uses: actions/checkout@v4
+
+      - name: ISO bauen
+        run: |
+          chmod +x build.sh
+          ./build.sh
+
+      - name: Pruefsumme anzeigen
+        run: cat securewipe-live.iso.sha256
+
+      - name: Als Release bereitstellen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="iso-$(date +%Y%m%d)-${GITHUB_RUN_NUMBER}"
+          gh release create "$TAG" \
+            securewipe-live.iso securewipe-live.iso.sha256 \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "SecureWipe Live $TAG" \
+            --notes "Automatisch gebautes ISO. Pruefsumme siehe .sha256-Datei."
+
+      - name: Build-Log sichern (bei Fehler)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build/build.log
+          retention-days: 7
